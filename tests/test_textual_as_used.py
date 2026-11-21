@@ -39,7 +39,7 @@ from textual_wgpu.widgets import (
 
 
 def test_version():
-    assert __version__ == "0.19.0"
+    assert __version__ == "0.20.0"
 
 
 def test_core_textual_import_surface():
