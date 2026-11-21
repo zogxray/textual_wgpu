@@ -389,7 +389,7 @@ fn connect_media_hub(sock_path: &std::path::Path, hub_args: &[&str]) -> Option<U
     }
     let py = find_hub_python();
     let mut cmd = Command::new(&py);
-    cmd.args(["-m", "textual_wgpu.remote.media_hub"])
+    cmd.args(["-m", "metaos.mesh.media_hub"])
         .args(hub_args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -609,7 +609,7 @@ fn main() {
     if std::net::TcpStream::connect(("127.0.0.1", 7423)).is_err() {
         let py = find_hub_python();
         let _ = Command::new(&py)
-            .args(["-m", "textual_wgpu.remote.media_hub", "--serve-resources"])
+            .args(["-m", "metaos.mesh.media_hub", "--serve-resources"])
             .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::null())

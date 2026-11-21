@@ -2,7 +2,7 @@
 
 Textual-compatible UI runtime on **wgpu**.
 
-GPU-rendered runtime (`0.19.0`) implementing Textual's app model (screens, modes,
+GPU-rendered runtime (`0.20.0`) implementing Textual's app model (screens, modes,
 `with Container():` compose DSL, bindings, reactive state, CSS, events, workers,
 and headless `Pilot` testing) backed by a Pillow → wgpu blit pipeline with optional
 CRT post-FX (bloom / scanlines).
@@ -44,9 +44,29 @@ textual-wgpu-demo
 python -m textual_wgpu
 ```
 
-- **F1–F5** — switch demo modes (Overview, Controls, Data & Tree, Editor & Modals, Themes & FX)
+- **F1–F6** — switch demo modes (Overview, Controls, Data & Tree, Editor & Modals, Themes & FX, 3D Scene)
 - **Tab** / **Shift+Tab** — cycle focus across panels
 - **Q** / **Escape** — quit
+
+## Remote display
+
+The library ships a binary remote-display protocol so an app can be served over
+stdio / UNIX socket / TCP and viewed from a local GPU window:
+
+```bash
+textual-wgpu serve-tcp --port 7420 --app textual_wgpu.demo:build_demo_app
+textual-wgpu attach-tcp 127.0.0.1 7420
+```
+
+Extension points (no core imports required from host applications):
+
+- `App.register_runtime_hook(hook)` — start/stop side-services around `App.run()`
+- `App.create_driver()` / `App.run(driver=None)` — swap the driver (e.g. serve remotely)
+- `App.raise_window()`, `App.window_icon`, `App.audio_decoder`
+- `ModeApp(file_providers=[...])` with the `FileProvider` protocol + `LocalFileProvider`
+
+The `metaos` sibling package builds the multi-device mesh (cameras, mics,
+speakers, files, AI, sessions, tray) on top of these hooks.
 
 ## Test (headless Pilot)
 

@@ -10,18 +10,18 @@ from rich.text import Text
 
 from textual_wgpu.compositor import make_image_text
 from textual_wgpu.demo import build_demo_app
-from textual_wgpu.geometry import Rect
-from textual_wgpu.mode_app import ModeApp
-from textual_wgpu.remote import (
-    AsyncStreamTransport,
+from textual_wgpu.drawops import (
+    DrawRecorder,
     Frame,
     Op,
     Priority,
     RemoteSceneState,
-    RemoteServerDriver,
     apply_remote_frame,
 )
 from textual_wgpu.drawops.protocol import encode_input_wheel, encode_resize
+from textual_wgpu.geometry import Rect
+from textual_wgpu.mode_app import ModeApp
+from textual_wgpu.stream import AsyncStreamTransport, RemoteServerDriver
 from textual_wgpu.screen import Screen
 from textual_wgpu.theme import Theme
 from textual_wgpu.widgets import Horizontal, Option, OptionList, Panel, RichText, TextArea, VerticalScroll

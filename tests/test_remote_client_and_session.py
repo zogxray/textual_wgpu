@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 
 from textual_wgpu.demo import build_demo_app
-from textual_wgpu.remote import AsyncStreamTransport, Frame, Op, Priority, RemoteViewer
+from textual_wgpu.drawops import Frame, Op, Priority
+from textual_wgpu.stream import AsyncStreamTransport, RemoteViewer
 from textual_wgpu.stream.cli import serve_unix_session
 
 
@@ -118,7 +119,7 @@ async def test_universal_env_remote_stdio_runs_plain_module(tmp_path: Path):
 
 
 async def test_remote_audio_routes_to_client_not_server(monkeypatch, tmp_path: Path):
-    from textual_wgpu.remote import RemoteServerDriver
+    from textual_wgpu.stream import RemoteServerDriver
     from tests.test_remote_loopback import _make_pipe_pair
 
     s2c_r, s2c_w, c2s_r, c2s_w = _make_pipe_pair()
