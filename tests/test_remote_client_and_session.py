@@ -10,7 +10,7 @@ import pytest
 
 from textual_wgpu.demo import build_demo_app
 from textual_wgpu.remote import AsyncStreamTransport, Frame, Op, Priority, RemoteViewer
-from textual_wgpu.remote.cli import serve_unix_session
+from textual_wgpu.stream.cli import serve_unix_session
 
 
 async def _drain_viewer_commit(viewer: RemoteViewer) -> None:
@@ -70,7 +70,7 @@ async def test_unix_session_persists_across_disconnect_and_reattach(tmp_path: Pa
 
 async def test_subprocess_serve_stdio(tmp_path: Path):
     proc = await asyncio.create_subprocess_exec(
-        sys.executable, "-m", "textual_wgpu.remote.cli", "serve-stdio",
+        sys.executable, "-m", "textual_wgpu.stream.cli", "serve-stdio",
         "--width", "800", "--height", "500",
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
@@ -168,8 +168,8 @@ async def test_remote_audio_routes_to_client_not_server(monkeypatch, tmp_path: P
 async def test_tcp_session_persists_across_disconnect_and_reattach(tmp_path: Path):
     import socket
 
-    from textual_wgpu.remote.cli import serve_tcp_session
-    from textual_wgpu.remote.client import spawn_tcp_transport
+    from textual_wgpu.stream.cli import serve_tcp_session
+    from textual_wgpu.stream.client import spawn_tcp_transport
 
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))

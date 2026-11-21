@@ -627,7 +627,7 @@ fn main() {
         if !alive {
             let py = find_hub_python();
             let _ = Command::new(&py)
-                .args(["-m", "textual_wgpu.remote.cli", "tray"])
+                .args(["-m", "metaos", "tray"])
                 .process_group(0)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())

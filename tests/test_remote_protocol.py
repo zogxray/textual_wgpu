@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from textual_wgpu.remote.protocol import (
+from textual_wgpu.drawops.protocol import (
     HEADER_STRUCT,
     Frame,
     Op,
@@ -27,7 +27,7 @@ from textual_wgpu.remote.protocol import (
     encode_vid_nalu,
     pack_rgba,
 )
-from textual_wgpu.remote.transport import FrameReassembler, PriorityMux
+from textual_wgpu.stream.transport import FrameReassembler, PriorityMux
 
 
 def test_protocol_round_trips():

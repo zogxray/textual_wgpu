@@ -1,7 +1,8 @@
 """Compatibility shim for the former ``textual_wgpu.remote`` package.
 
-The remote-display layer lives in :mod:`textual_wgpu.stream`; the device mesh
-lives in the separate ``metaos`` package.
+The remote-display primitives live in :mod:`textual_wgpu.drawops` (wire format
+and scene recorder) and :mod:`textual_wgpu.stream` (transport, server driver,
+viewer client). Device-mesh code lives in the separate ``metaos`` package.
 """
 
 from __future__ import annotations
@@ -21,37 +22,19 @@ from ..stream import (
     RemoteServerDriver,
     RemoteViewer,
 )
-from .directory import (
-    AppEntry,
-    DeviceProfile,
-    NodeEntry,
-    NodeRegistry,
-    ResourceEntry,
-    discover_all_resources,
-    discover_local_apps,
-    local_device_profile,
-)
 
 __all__ = [
-    "AppEntry",
     "AsyncStreamTransport",
-    "DeviceProfile",
     "DrawRecorder",
     "Frame",
     "FrameReassembler",
-    "NodeEntry",
-    "NodeRegistry",
     "Op",
     "Priority",
     "PriorityMux",
     "RemoteSceneState",
     "RemoteServerDriver",
     "RemoteViewer",
-    "ResourceEntry",
     "StyleInterner",
     "apply_remote_frame",
-    "discover_all_resources",
-    "discover_local_apps",
-    "local_device_profile",
     "replay_ops",
 ]

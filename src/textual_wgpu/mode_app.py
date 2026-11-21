@@ -76,10 +76,14 @@ class ModeApp(App):
         title: str | None = None,
         start: str | None = None,
         post_fx: dict[str, float] | None = None,
+        file_providers: Sequence[Any] | None = None,
     ) -> None:
         super().__init__(theme=theme)
         if title:
             self.TITLE = title
+        from .files import LocalFileProvider
+
+        self.file_providers: list[Any] = list(file_providers) if file_providers is not None else [LocalFileProvider()]
         # e.g. {"bloom": 0.45, "scanlines": 0.10} — CRT post-pass before blit.
         self._post_fx = dict(post_fx) if post_fx else None
         self._mode_defs = list(modes)
@@ -471,6 +475,9 @@ class ModeApp(App):
         must_exist: bool = True,
         ok_label: str = "Add",
         unified_devices: bool = False,
+        providers: Collection[Any] | None = None,
+        remote_file_callback: Callable[[str, bytes], None] | None = None,
+        remote_folder_callback: Callable[[str, str], None] | None = None,
         peer_file_callback: Callable[[str, bytes], None] | None = None,
         peer_folder_callback: Callable[[str, str, int, str], None] | None = None,
     ) -> None:
@@ -514,9 +521,16 @@ class ModeApp(App):
             "callback": callback,
             "unified": bool(unified_devices),
             "source_mode": "devices" if unified_devices else "local",
-            "peer_stack": [],
-            "peer_file_callback": peer_file_callback,
-            "peer_folder_callback": peer_folder_callback,
+            "providers": list(providers) if providers is not None else None,
+            "provider": None,
+            "provider_path": "",
+            "provider_stack": [],
+            "remote_file_callback": remote_file_callback or peer_file_callback,
+            "remote_folder_callback": remote_folder_callback or (
+                (lambda pid, path, _h=0, _p=0: peer_folder_callback(pid, "", 0, path))
+                if callable(peer_folder_callback)
+                else None
+            ),
         }
         self._open_file_reload()
         self.request_draw()
@@ -707,71 +721,20 @@ class ModeApp(App):
 
     def _open_file_reload(self) -> None:
         assert self._open_file is not None
-        if self._open_file.get("source_mode") == "devices":
-            # Show local entries immediately, load remote devices in background
-            from .remote.directory import local_device_profile
-
-            local = local_device_profile()
-            drv = getattr(self, "_driver", None)
-            entries: list[tuple[str, str, str]] = []
-            if local.kind == "android":
-                entries.append(("android_dir", "", f"{local.icon} {local.name} (Downloads / Media)/"))
-            else:
-                dl = Path.home() / "Downloads"
-                if dl.is_dir():
-                    entries.append(("dir", str(dl), f"{local.icon} {local.name} · Downloads/"))
-                entries.append(("dir", str(Path.home()), f"{local.icon} {local.name} · Home/"))
-            entries.append(("info", "", "  Scanning other devices…"))
-            self._open_file["res_endpoints"] = {}
-            self._open_file["entries"] = entries
-            self._open_file["index"] = 0
-            self._open_file["path_value"] = "Select device…"
-            self._open_file_ensure_visible()
-            self.request_draw()
-
-            # Discover remote file devices in background thread
-            def _worker() -> None:
-                from .remote.directory import discover_all_resources
-
-                file_resources = discover_all_resources(kind="files", driver=drv)
-
-                def _apply() -> None:
-                    modal = self._open_file
-                    if modal is None or modal.get("source_mode") != "devices":
-                        return
-                    out: list[tuple[str, str, str]] = []
-                    res_endpoints: dict[str, tuple[str, int]] = {}
-                    for res in file_resources:
-                        if res.device_id == local.device_id:
-                            if local.kind == "android":
-                                out.append(("android_dir", "", f"{local.icon} {local.name} (Downloads / Media)/"))
-                            else:
-                                dl = Path.home() / "Downloads"
-                                if dl.is_dir():
-                                    out.append(("dir", str(dl), f"{local.icon} {local.name} · Downloads/"))
-                                out.append(("dir", str(Path.home()), f"{local.icon} {local.name} · Home/"))
-                        elif res.port > 0:
-                            res_endpoints[res.uid] = (res.host, res.port)
-                            out.append(("res_root", res.uid, f"{res.icon} {res.device_name} (Downloads / Media)/"))
-                        else:
-                            out.append(("peer_dir", "", f"{res.icon} {res.device_name} (Downloads / Media)/"))
-                    modal["res_endpoints"] = res_endpoints
-                    modal["entries"] = out
-                    modal["index"] = min(int(modal["index"]), max(0, len(out) - 1))
-                    self.request_draw()
-
-                self.call_from_thread(_apply)
-
-            import threading
-
-            threading.Thread(target=_worker, daemon=True).start()
+        modal = self._open_file
+        mode = modal.get("source_mode") or "local"
+        if mode == "devices":
+            self._open_file_load_devices()
+            return
+        if mode == "provider":
+            self._open_file_load_provider_dir(str(modal.get("provider_path") or ""))
             return
 
-        folder: Path = self._open_file["folder"]
-        suf: set[str] = self._open_file["suffixes"]
-        kind = self._open_file.get("kind") or "file"
-        entries = []
-        if self._open_file.get("unified"):
+        folder: Path = modal["folder"]
+        suf: set[str] = modal["suffixes"]
+        kind = modal.get("kind") or "file"
+        entries: list[tuple[str, str, str]] = []
+        if modal.get("unified"):
             entries.append(("devices_root", "", "↑ ..  (Switch Device)"))
         if kind == "folder":
             entries.append(("select_folder", str(folder), f"✓ Select This Folder ({folder.name or str(folder)})"))
@@ -789,139 +752,186 @@ class ModeApp(App):
             elif kind == "file" and (not suf or p.suffix.lower() in suf):
                 entries.append(("file", str(p), f"  {p.name}"))
             elif kind == "folder":
-                # Files still listed so picking fills parent folder.
                 entries.append(("file", str(p), f"  {p.name}"))
-        self._open_file["entries"] = entries
-        self._open_file["index"] = min(self._open_file["index"], max(0, len(entries) - 1))
-        # Keep typed path unless navigating purely by tree (caller sets path_value).
-        if kind == "folder" and not str(self._open_file.get("path_value") or "").strip():
-            self._open_file["path_value"] = str(folder)
-        elif kind == "file" and self._open_file.get("path_value") in ("", None):
-            self._open_file["path_value"] = str(folder) + "/"
+        modal["entries"] = entries
+        modal["index"] = min(modal["index"], max(0, len(entries) - 1))
+        if kind == "folder" and not str(modal.get("path_value") or "").strip():
+            modal["path_value"] = str(folder)
+        elif kind == "file" and modal.get("path_value") in ("", None):
+            modal["path_value"] = str(folder) + "/"
         self._open_file_ensure_visible()
 
-    def _open_file_load_resource_dir(self, host: str, port: int, req_path: str) -> None:
-        if self._open_file is None:
-            return
-        import threading
+    # -- providers ---------------------------------------------------------
 
-        self._open_file["source_mode"] = "resource"
-        self._open_file["res_active"] = (host, int(port))
-        self._open_file["path_value"] = f"remote://{req_path or 'root'}"
-        self._open_file["entries"] = [
-            ("res_up", "", "↑ ..  (Back)"),
-            ("info", "", "  Loading…"),
-        ]
-        self._open_file["index"] = 0
-        self._open_file["scroll"] = 0
-        suf: set[str] = self._open_file["suffixes"]
-        kind = self._open_file.get("kind") or "file"
+    def _open_file_providers(self) -> list[Any]:
+        modal = self._open_file or {}
+        return list(modal.get("providers") or self.file_providers)
+
+    def _open_file_provider(self, pid: str) -> Any:
+        for prov in self._open_file_providers():
+            if getattr(prov, "id", "") == pid:
+                return prov
+        return None
+
+    def _open_file_load_devices(self) -> None:
+        assert self._open_file is not None
+        modal = self._open_file
+        modal["source_mode"] = "devices"
+        modal["provider"] = None
+        modal["provider_path"] = ""
+        modal["provider_stack"] = []
+        modal["path_value"] = "Select device…"
+        modal["entries"] = [("info", "", "  Scanning devices…")]
+        modal["index"] = 0
+        modal["scroll"] = 0
+        self._open_file_ensure_visible()
+        self.request_draw()
+
+        providers = self._open_file_providers()
 
         def _worker() -> None:
-            from .remote.media_hub import resource_fs_list
-
-            raw_entries = resource_fs_list(host, port, req_path)
+            out: list[tuple[str, str, str]] = []
+            for prov in providers:
+                try:
+                    roots = prov.roots()
+                except Exception:  # noqa: BLE001
+                    roots = []
+                icon = getattr(prov, "icon", "📁")
+                pid = getattr(prov, "id", "")
+                for item in roots:
+                    label = item.label
+                    if icon and not label.startswith(icon):
+                        label = f"{icon} {label}"
+                    out.append((f"root:{pid}", item.path, label))
+            if not out:
+                out.append(("info", "", "  No devices found"))
 
             def _apply() -> None:
-                modal = self._open_file
-                if modal is None or modal.get("source_mode") != "resource":
+                m = self._open_file
+                if m is None or m.get("source_mode") != "devices":
                     return
-                out: list[tuple[str, str, str]] = [("res_up", "", "↑ ..  (Back)")]
-                if kind == "folder" and req_path:
-                    out.append(("res_select_folder", req_path, f"✓ Select Folder ({Path(req_path).name or req_path})"))
-                for is_dir, name, fpath, size in raw_entries:
-                    if is_dir:
-                        out.append(("res_dir", fpath, f"▸ {name}/"))
-                    else:
-                        ext = Path(name).suffix.lower()
-                        if not suf or ext in suf:
-                            kb = f" ({max(1, size // 1024)} KB)" if size > 0 else ""
-                            out.append(("res_file", fpath, f"  {name}{kb}"))
-                if len(out) == 1:
-                    out.append(("info", "", "  (Empty folder)"))
-                modal["entries"] = out
-                modal["index"] = 0
-                modal["scroll"] = 0
+                m["entries"] = out
+                m["index"] = 0
+                m["scroll"] = 0
                 self.request_draw()
 
             self.call_from_thread(_apply)
 
+        import threading
+
         threading.Thread(target=_worker, daemon=True).start()
+
+    def _open_file_load_provider_dir(self, path: str) -> None:
+        assert self._open_file is not None
+        modal = self._open_file
+        provider = modal.get("provider")
+        if provider is None:
+            return
+        kind = modal.get("kind") or "file"
+        suf: set[str] = modal["suffixes"]
+        modal["source_mode"] = "provider"
+        modal["provider_path"] = path
+        modal["path_value"] = (
+            f"{getattr(provider, 'icon', '📁')} {getattr(provider, 'label', '')} · {path or '/'}"
+        )
+        entries: list[tuple[str, str, str]] = [("pup", "", "↑ ..  (Back)")]
+        if kind == "folder" and path:
+            name = Path(path.rstrip("/")).name or path
+            entries.append(("pfolder", path, f"✓ Select Folder ({name})"))
+        entries.append(("info", "", "  Loading…"))
+        modal["entries"] = entries
+        modal["index"] = 0
+        modal["scroll"] = 0
+        self._open_file_ensure_visible()
         self.request_draw()
 
-    def _open_file_load_peer_dir(self, req_path: str) -> None:
+        def _worker() -> None:
+            try:
+                items = provider.listdir(path)
+            except Exception as exc:  # noqa: BLE001
+                items = []
+                err = f"  (Error: {exc})"
+            else:
+                err = ""
+
+            def _apply() -> None:
+                m = self._open_file
+                if m is None or m.get("source_mode") != "provider" or m.get("provider") is not provider:
+                    return
+                out: list[tuple[str, str, str]] = [("pup", "", "↑ ..  (Back)")]
+                if kind == "folder" and path:
+                    name = Path(path.rstrip("/")).name or path
+                    out.append(("pfolder", path, f"✓ Select Folder ({name})"))
+                for item in items:
+                    action = getattr(item, "action", "info")
+                    if action == "up":
+                        continue
+                    if action == "dir":
+                        out.append(("pdir", item.path, item.label))
+                    elif action == "file":
+                        ext = Path(item.path).suffix.lower()
+                        if suf and ext not in suf:
+                            continue
+                        out.append(("pfile", item.path, item.label))
+                    else:
+                        out.append(("info", item.path, item.label))
+                if err:
+                    out.append(("info", "", err))
+                if len(out) <= 1:
+                    out.append(("info", "", "  (Empty folder)"))
+                m["entries"] = out
+                m["index"] = 0
+                m["scroll"] = 0
+                self.request_draw()
+
+            self.call_from_thread(_apply)
+
+        import threading
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _open_file_accept_provider_file(self, provider: Any, path: str) -> None:
         if self._open_file is None:
             return
-        drv = getattr(self, "_driver", None)
-        if not hasattr(drv, "on_request_peer_fs_list"):
+        cb = self._open_file["callback"]
+        remote_cb = self._open_file.get("remote_file_callback")
+        self._open_file = None
+        self._end_modal()
+        if getattr(provider, "is_local", False):
+            cb(Path(path).expanduser().resolve())
             return
-        self._open_file["source_mode"] = "peer"
-        self._open_file["path_value"] = f"remote://{req_path or 'root'}"
-        self._open_file["entries"] = [
-            ("peer_up", "", "↑ ..  (Back)"),
-            ("info", "", "  Loading…"),
-        ]
-        self._open_file["index"] = 0
-        self._open_file["scroll"] = 0
-        suf: set[str] = self._open_file["suffixes"]
+        if not callable(remote_cb):
+            cb(None)
+            return
 
-        def _on_entries(rpath: str, raw_entries: list[tuple[bool, str, str, int]]) -> None:
-            modal = self._open_file
-            if modal is None or modal.get("source_mode") != "peer":
+        def _worker() -> None:
+            try:
+                res = provider.read(path)
+            except Exception:  # noqa: BLE001
+                res = None
+            if res is None:
                 return
-            out: list[tuple[str, str, str]] = [("peer_up", "", "↑ ..  (Back)")]
-            for is_dir, name, fpath, size in raw_entries:
-                if is_dir:
-                    out.append(("peer_dir", fpath, f"▸ {name}/"))
-                else:
-                    ext = Path(name).suffix.lower()
-                    if fpath == "__picker__" or not suf or ext in suf:
-                        kb = f" ({max(1, size // 1024)} KB)" if size > 0 else ""
-                        out.append(("peer_file", fpath, f"  {name}{kb}"))
-            modal["entries"] = out
-            modal["index"] = 0
-            modal["scroll"] = 0
-            self.request_draw()
+            name, data = res
+            self.call_from_thread(remote_cb, name, data)
 
-        drv.on_request_peer_fs_list(req_path, _on_entries)
-        self.request_draw()
+        import threading
 
-    def _open_file_load_android_dir(self, req_path: str) -> None:
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _open_file_accept_provider_folder(self, provider: Any, path: str) -> None:
         if self._open_file is None:
             return
-        import json
-
-        self._open_file["source_mode"] = "android"
-        self._open_file["path_value"] = f"phone://{req_path or 'Media'}"
-        out: list[tuple[str, str, str]] = [("android_up", "", "↑ ..  (Back)")]
-        if (self._open_file.get("kind") or "file") == "folder" and req_path:
-            out.append(("android_select_folder", req_path, f"✓ Select Folder ({req_path})"))
-        suf: set[str] = self._open_file["suffixes"]
-        try:
-            from com.textualwgpu.app import LocalMediaHelper  # type: ignore[import-not-found]
-
-            items = json.loads(str(LocalMediaHelper.listMediaJson(req_path) or "[]"))
-            for it in items:
-                name = str(it.get("n") or "")
-                fpath = str(it.get("p") or "")
-                if not name:
-                    continue
-                if bool(it.get("d")):
-                    out.append(("android_dir", fpath, f"▸ {name}/"))
-                else:
-                    ext = Path(name).suffix.lower()
-                    if not suf or ext in suf:
-                        sz = int(it.get("s") or 0)
-                        kb = f" ({max(1, sz // 1024)} KB)" if sz > 0 else ""
-                        out.append(("android_file", fpath, f"  {name}{kb}"))
-        except Exception as exc:  # noqa: BLE001
-            out.append(("info", "", f"  (Error: {exc})"))
-        if len(out) == 1:
-            out.append(("info", "", "  (Empty folder)"))
-        self._open_file["entries"] = out
-        self._open_file["index"] = 0
-        self._open_file["scroll"] = 0
-        self.request_draw()
+        cb = self._open_file["callback"]
+        remote_cb = self._open_file.get("remote_folder_callback")
+        self._open_file = None
+        self._end_modal()
+        if getattr(provider, "is_local", False):
+            cb(Path(path).expanduser().resolve())
+            return
+        if callable(remote_cb):
+            remote_cb(str(getattr(provider, "id", "")), path)
+        else:
+            cb(None)
 
     def _open_file_ensure_visible(self) -> None:
         assert self._open_file is not None
@@ -955,38 +965,32 @@ class ModeApp(App):
         """OK / Enter: validate and accept path."""
         if self._open_file is None:
             return
-        kind = self._open_file.get("kind") or "file"
-        src_mode = self._open_file.get("source_mode")
-        folder_cb = self._open_file.get("peer_folder_callback")
-        if kind == "folder" and callable(folder_cb):
-            if src_mode == "resource" and self._open_file.get("res_active"):
-                host, port = self._open_file["res_active"]
-                stack = self._open_file.get("res_stack") or [""]
-                fpath = stack[-1]
-                self._open_file = None
-                self._end_modal()
-                folder_cb("resource", host, int(port), fpath)
+        modal = self._open_file
+        kind = modal.get("kind") or "file"
+        if modal.get("source_mode") == "provider":
+            provider = modal.get("provider")
+            if provider is None:
                 return
-            if src_mode in ("android", "peer"):
-                stack = self._open_file.get("peer_stack") or [""]
-                fpath = stack[-1]
-                self._open_file = None
-                self._end_modal()
-                folder_cb(str(src_mode), "", 0, fpath)
-                return
+            if kind == "folder":
+                self._open_file_accept_provider_folder(provider, str(modal.get("provider_path") or ""))
+            else:
+                self._open_file_accept_provider_file(provider, raw.strip())
+            return
+        if modal.get("source_mode") == "devices":
+            return
         text = raw.strip()
         if not text:
             return
         p = Path(text).expanduser()
-        kind = self._open_file.get("kind") or "file"
-        must_exist = bool(self._open_file.get("must_exist", True))
-        if p.is_dir() and kind == "file" and self._open_file.get("focus") == "path":
+        kind = modal.get("kind") or "file"
+        must_exist = bool(modal.get("must_exist", True))
+        if p.is_dir() and kind == "file" and modal.get("focus") == "path":
             # Enter in field on a folder → navigate into folder.
-            self._open_file["folder"] = p.resolve()
-            self._open_file["index"] = 0
-            self._open_file["scroll"] = 0
-            self._open_file["path_value"] = str(p.resolve()) + "/"
-            self._open_file["focus"] = "list"
+            modal["folder"] = p.resolve()
+            modal["index"] = 0
+            modal["scroll"] = 0
+            modal["path_value"] = str(p.resolve()) + "/"
+            modal["focus"] = "list"
             self._open_file_reload()
             return
         if kind == "folder" and p.is_file():
@@ -1017,6 +1021,9 @@ class ModeApp(App):
         if focus == "ok":
             self._open_file_confirm_path(raw)
             return
+        if self._open_file.get("source_mode") == "provider":
+            self._open_file_load_provider_dir(raw.strip())
+            return
         p = Path(raw.strip()).expanduser()
         kind = self._open_file.get("kind") or "file"
         if p.is_dir():
@@ -1034,175 +1041,84 @@ class ModeApp(App):
     def _open_file_activate(self) -> None:
         if self._open_file is None:
             return
-        entries = self._open_file["entries"]
+        modal = self._open_file
+        entries = modal["entries"]
         if not entries:
             return
-        idx = int(self._open_file["index"])
+        idx = int(modal["index"])
         entry_kind, path_s, _label = entries[idx]
-        kind = self._open_file.get("kind") or "file"
+        kind = modal.get("kind") or "file"
         if entry_kind == "info":
+            return
+        if entry_kind == "devices_root":
+            modal["source_mode"] = "devices"
+            modal["index"] = 0
+            modal["scroll"] = 0
+            self._open_file_reload()
+            return
+        if entry_kind.startswith("root:"):
+            provider = self._open_file_provider(entry_kind.split(":", 1)[1])
+            if provider is None:
+                return
+            modal["provider"] = provider
+            modal["provider_path"] = path_s
+            modal["provider_stack"] = []
+            modal["index"] = 0
+            modal["scroll"] = 0
+            self._open_file_load_provider_dir(path_s)
+            return
+        if entry_kind == "pdir":
+            provider = modal.get("provider")
+            if provider is None:
+                return
+            modal.setdefault("provider_stack", []).append(str(modal.get("provider_path") or ""))
+            self._open_file_load_provider_dir(path_s)
+            return
+        if entry_kind == "pup":
+            provider = modal.get("provider")
+            if provider is None:
+                return
+            stack = modal.setdefault("provider_stack", [])
+            if stack:
+                prev = stack.pop()
+                self._open_file_load_provider_dir(prev)
+            else:
+                modal["source_mode"] = "devices"
+                modal["index"] = 0
+                modal["scroll"] = 0
+                self._open_file_reload()
+            return
+        if entry_kind == "pfolder":
+            provider = modal.get("provider")
+            if provider is not None:
+                self._open_file_accept_provider_folder(provider, path_s)
+            return
+        if entry_kind == "pfile":
+            if kind == "folder":
+                return
+            provider = modal.get("provider")
+            if provider is not None:
+                self._open_file_accept_provider_file(provider, path_s)
             return
         if entry_kind == "select_folder":
             self._open_file_accept(Path(path_s))
             return
-        if entry_kind == "devices_root":
-            self._open_file["source_mode"] = "devices"
-            self._open_file["index"] = 0
-            self._open_file["scroll"] = 0
-            self._open_file_reload()
-            return
-        if entry_kind == "res_root":
-            ep = (self._open_file.get("res_endpoints") or {}).get(path_s)
-            if ep is not None:
-                self._open_file["res_stack"] = [""]
-                self._open_file_load_resource_dir(ep[0], ep[1], "")
-            return
-        if entry_kind == "res_dir":
-            ep = self._open_file.get("res_active")
-            if ep is not None:
-                stack = self._open_file.setdefault("res_stack", [])
-                stack.append(path_s)
-                self._open_file_load_resource_dir(ep[0], ep[1], path_s)
-            return
-        if entry_kind == "res_up":
-            ep = self._open_file.get("res_active")
-            stack = self._open_file.setdefault("res_stack", [])
-            if stack:
-                stack.pop()
-            if not stack or ep is None:
-                self._open_file["source_mode"] = "devices"
-                self._open_file["index"] = 0
-                self._open_file["scroll"] = 0
-                self._open_file_reload()
-            else:
-                self._open_file_load_resource_dir(ep[0], ep[1], stack[-1])
-            return
-        if entry_kind == "res_select_folder":
-            ep = self._open_file.get("res_active")
-            folder_cb = self._open_file.get("peer_folder_callback")
-            self._open_file = None
-            self._end_modal()
-            if ep is not None and callable(folder_cb):
-                folder_cb("resource", ep[0], int(ep[1]), path_s)
-            return
-        if entry_kind == "android_select_folder":
-            folder_cb = self._open_file.get("peer_folder_callback")
-            self._open_file = None
-            self._end_modal()
-            if callable(folder_cb):
-                folder_cb("android", "", 0, path_s)
-            return
-        if entry_kind == "res_file":
-            if kind == "folder":
-                return
-            import threading
-
-            ep = self._open_file.get("res_active")
-            peer_cb = self._open_file.get("peer_file_callback")
-            self._open_file = None
-            self._end_modal()
-            if ep is not None and callable(peer_cb):
-                try:
-                    from .widgets import StatusBar
-
-                    sb = self.screen.query_one("#status", StatusBar) if self.screen is not None else None
-                    if sb is not None:
-                        sb.update(f"Loading {label.strip()} from device…")
-                except Exception:  # noqa: BLE001
-                    pass
-
-                def _fetch() -> None:
-                    from .remote.media_hub import resource_fs_get
-
-                    res = resource_fs_get(ep[0], ep[1], path_s)
-                    if res is None:
-                        return
-                    name, data = res
-                    self.call_from_thread(peer_cb, name, data)
-
-                threading.Thread(target=_fetch, daemon=True).start()
-            return
-        if entry_kind == "peer_dir":
-            stack: list[str] = self._open_file.setdefault("peer_stack", [])
-            stack.append(path_s)
-            self._open_file_load_peer_dir(path_s)
-            return
-        if entry_kind == "peer_up":
-            stack = self._open_file.setdefault("peer_stack", [])
-            if stack:
-                stack.pop()
-            if not stack:
-                self._open_file["source_mode"] = "devices"
-                self._open_file["index"] = 0
-                self._open_file["scroll"] = 0
-                self._open_file_reload()
-            else:
-                self._open_file_load_peer_dir(stack[-1])
-            return
-        if entry_kind == "peer_file":
-            peer_cb = self._open_file.get("peer_file_callback")
-            self._open_file = None
-            self._end_modal()
-            drv = getattr(self, "_driver", None)
-            if hasattr(drv, "on_request_peer_fs_get") and callable(peer_cb):
-                try:
-                    from .widgets import StatusBar
-
-                    sb = self.screen.query_one("#status", StatusBar) if self.screen is not None else None
-                    if sb is not None:
-                        sb.update(f"Loading {label.strip()} from connected device…")
-                except Exception:  # noqa: BLE001
-                    pass
-                drv.on_request_peer_fs_get(path_s, peer_cb)
-            return
-        if entry_kind == "android_dir":
-            stack = self._open_file.setdefault("peer_stack", [])
-            stack.append(path_s)
-            self._open_file_load_android_dir(path_s)
-            return
-        if entry_kind == "android_up":
-            stack = self._open_file.setdefault("peer_stack", [])
-            if stack:
-                stack.pop()
-            if not stack:
-                self._open_file["source_mode"] = "devices"
-                self._open_file["index"] = 0
-                self._open_file["scroll"] = 0
-                self._open_file_reload()
-            else:
-                self._open_file_load_android_dir(stack[-1])
-            return
-        if entry_kind == "android_file":
-            peer_cb = self._open_file.get("peer_file_callback")
-            self._open_file = None
-            self._end_modal()
-            try:
-                from com.textualwgpu.app import LocalMediaHelper  # type: ignore[import-not-found]
-                from .drawops.protocol import decode_client_file
-
-                packed = LocalMediaHelper.readMediaPack(path_s)
-                if packed is not None and callable(peer_cb):
-                    name, raw = decode_client_file(bytes(packed))
-                    peer_cb(name, raw)
-            except Exception as exc:  # noqa: BLE001
-                self.notify(f"Open failed: {exc}")
-            return
         if entry_kind in ("dir", "up"):
             folder = Path(path_s)
-            self._open_file["source_mode"] = "local"
-            self._open_file["folder"] = folder
-            self._open_file["index"] = 0
-            self._open_file["scroll"] = 0
+            modal["source_mode"] = "local"
+            modal["folder"] = folder
+            modal["index"] = 0
+            modal["scroll"] = 0
             if kind == "folder":
-                self._open_file["path_value"] = str(folder)
+                modal["path_value"] = str(folder)
             else:
-                self._open_file["path_value"] = str(folder) + "/"
+                modal["path_value"] = str(folder) + "/"
             self._open_file_reload()
             return
         # File row.
         p = Path(path_s)
         if kind == "folder":
-            self._open_file["path_value"] = str(p.parent)
+            modal["path_value"] = str(p.parent)
             return
         self._open_file_accept(p)
 

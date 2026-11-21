@@ -219,5 +219,88 @@ def attach_subprocess(app_spec: str = "textual_wgpu.demo:build_demo_app", *, siz
     viewer.run_windowed()
 
 
+def build_parser() -> "argparse.ArgumentParser":
+    import argparse
+
+    p = argparse.ArgumentParser(prog="textual-wgpu", description="Remote GPU UI session host (library core)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s_stdio = sub.add_parser("serve-stdio", help="Run app over stdin/stdout binary protocol")
+    s_stdio.add_argument("--app", default="textual_wgpu.demo:build_demo_app")
+    s_stdio.add_argument("--width", type=int, default=1100)
+    s_stdio.add_argument("--height", type=int, default=720)
+
+    s_sock = sub.add_parser("serve", help="Run persistent session daemon on a UNIX socket")
+    s_sock.add_argument("--socket", type=Path, required=True)
+    s_sock.add_argument("--app", default="textual_wgpu.demo:build_demo_app")
+    s_sock.add_argument("--width", type=int, default=1100)
+    s_sock.add_argument("--height", type=int, default=720)
+
+    s_tcp = sub.add_parser("serve-tcp", help="Run persistent session daemon on a TCP port")
+    s_tcp.add_argument("--host", default="127.0.0.1")
+    s_tcp.add_argument("--port", type=int, default=7420)
+    s_tcp.add_argument("--app", default="textual_wgpu.demo:build_demo_app")
+    s_tcp.add_argument("--width", type=int, default=1100)
+    s_tcp.add_argument("--height", type=int, default=720)
+    s_tcp.add_argument("--no-advertise", action="store_true")
+
+    s_atcp = sub.add_parser("attach-tcp", help="Attach local GPU window to a TCP session")
+    s_atcp.add_argument("host", nargs="?", default="127.0.0.1")
+    s_atcp.add_argument("port", nargs="?", type=int, default=7420)
+
+    s_conn = sub.add_parser("connect-socket", help="Bridge stdin/stdout to a UNIX session socket")
+    s_conn.add_argument("--socket", type=Path, required=True)
+
+    s_loc = sub.add_parser("attach-local", help="Run local windowed client connected to a stdio server subprocess")
+    s_loc.add_argument("--app", default="textual_wgpu.demo:build_demo_app")
+    s_loc.add_argument("--width", type=int, default=1100)
+    s_loc.add_argument("--height", type=int, default=720)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.cmd == "serve-stdio":
+        app = _load_target(args.app)()
+        asyncio.run(run_stdio_server(app, size=(args.width, args.height)))
+        return 0
+    if args.cmd == "serve":
+        app = _load_target(args.app)()
+        asyncio.run(serve_unix_session(app, args.socket, size=(args.width, args.height)))
+        return 0
+    if args.cmd == "serve-tcp":
+        app = _load_target(args.app)()
+        asyncio.run(
+            serve_tcp_session(
+                app,
+                host=args.host,
+                port=args.port,
+                size=(args.width, args.height),
+                advertise=False if args.no_advertise else None,
+            ),
+        )
+        return 0
+    if args.cmd == "attach-tcp":  # pragma: no cover
+        viewer = RemoteViewer(connector=lambda: spawn_tcp_transport(args.host, args.port))
+        viewer.run_windowed()
+        return 0
+    if args.cmd == "connect-socket":
+        asyncio.run(bridge_stdio_socket(args.socket))
+        return 0
+    if args.cmd == "attach-local":  # pragma: no cover
+        cmd = [
+            sys.executable, "-m", "textual_wgpu.stream.cli",
+            "serve-stdio", "--app", args.app,
+            "--width", str(args.width), "--height", str(args.height),
+        ]
+        viewer = RemoteViewer(
+            connector=lambda: spawn_subprocess_transport(cmd),
+            size=(args.width, args.height),
+        )
+        viewer.run_windowed()
+        return 0
+    return 1
+
+
 if __name__ == "__main__":  # pragma: no cover
-    raise SystemExit("Use `textual-wgpu-viewer` or the metaos CLI.")
+    raise SystemExit(main())

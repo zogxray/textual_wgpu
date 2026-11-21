@@ -21,7 +21,7 @@ from textual_wgpu.remote import (
     RemoteServerDriver,
     apply_remote_frame,
 )
-from textual_wgpu.remote.protocol import encode_input_wheel, encode_resize
+from textual_wgpu.drawops.protocol import encode_input_wheel, encode_resize
 from textual_wgpu.screen import Screen
 from textual_wgpu.theme import Theme
 from textual_wgpu.widgets import Horizontal, Option, OptionList, Panel, RichText, TextArea, VerticalScroll
