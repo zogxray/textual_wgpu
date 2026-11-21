@@ -13,7 +13,7 @@ import wave
 from collections import deque
 from pathlib import Path
 
-from .protocol import VID_CODEC_AV1, VID_CODEC_H264, VID_CODEC_HEVC
+from ..drawops.protocol import VID_CODEC_AV1, VID_CODEC_H264, VID_CODEC_HEVC
 
 _PROBE_CACHE: dict[tuple[str, ...], tuple[str, int] | None] = {}
 

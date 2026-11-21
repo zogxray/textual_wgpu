@@ -2977,7 +2977,7 @@ class PlayerScreen(Screen):
                 res = resource_fs_get(host, port, fpath)
             elif source == "android":
                 from com.textualwgpu.app import LocalMediaHelper  # type: ignore[import-not-found]
-                from .remote.protocol import decode_client_file
+                from .drawops.protocol import decode_client_file
 
                 packed = LocalMediaHelper.readMediaPack(fpath)
                 if packed is not None:

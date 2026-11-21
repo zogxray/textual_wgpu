@@ -1178,7 +1178,7 @@ class ModeApp(App):
             self._end_modal()
             try:
                 from com.textualwgpu.app import LocalMediaHelper  # type: ignore[import-not-found]
-                from .remote.protocol import decode_client_file
+                from .drawops.protocol import decode_client_file
 
                 packed = LocalMediaHelper.readMediaPack(path_s)
                 if packed is not None and callable(peer_cb):
@@ -2221,7 +2221,7 @@ class ModeApp(App):
             nat = load_tw_native()
             if nat is not None:
                 try:
-                    from .remote.recorder import DrawRecorder
+                    from .drawops.recorder import DrawRecorder
 
                     self._gpu_renderer = GpuDrawOpRenderer(self._device, self._format, native_mod=nat)
                     self._gpu_recorder = DrawRecorder(

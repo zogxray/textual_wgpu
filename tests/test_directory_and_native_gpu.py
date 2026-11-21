@@ -143,6 +143,15 @@ async def test_remote_list_apps_and_launch_app_hotswap(tmp_path: Path):
     app = build_demo_app()
     drv = RemoteServerDriver(app, server_tx, size=(900, 560))
     drv.apps_path = apps_json
+    from textual_wgpu.remote.directory import (
+        discover_local_apps,
+        instantiate_python_app,
+        resolve_app_entry,
+    )
+
+    drv.apps_provider = lambda: discover_local_apps(apps_path=apps_json)
+    drv.app_resolver = lambda app_id: resolve_app_entry(app_id, apps_path=apps_json)
+    drv.app_instantiator = instantiate_python_app
     viewer = RemoteViewer(client_tx, size=(900, 560), cache_dir=tmp_path / "cache")
 
     await drv.start()

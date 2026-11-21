@@ -35,6 +35,23 @@ class _ScreenStackEntry:
     future: Any | None = None  # asyncio.Future for wait_for_dismiss
 
 
+class RuntimeHook:
+    """Optional side-service attached to an app for the duration of ``App.run``.
+
+    Subclass or duck-type this: ``start(app)`` returns whether it started, and
+    ``stop(app)`` is always called for hooks that started. The library itself
+    registers none — applications (e.g. MetaOS) use this to bring up resource
+    services, control sockets, presence beacons, and so on without the core
+    runtime importing them.
+    """
+
+    def start(self, app: "App") -> bool:  # noqa: ARG002
+        return False
+
+    def stop(self, app: "App") -> None:  # noqa: ARG002
+        return None
+
+
 # rendercanvas/GLFW uses browser-style names; keep Textual-ish short keys internally.
 _KEY_ALIASES = {
     "arrowup": "up",
@@ -399,6 +416,40 @@ class App:
         self._toast: Any = None
         self._notifications: list[dict[str, Any]] = []
         self._last_opened_url: str | None = None
+        # Application-level extensions (no core imports of host frameworks).
+        self.runtime_hooks: list[RuntimeHook] = []
+        self.window_icon: Any = None
+        self.audio_decoder: Callable[[Any], Any] | None = None
+
+    def register_runtime_hook(self, hook: RuntimeHook) -> None:
+        """Attach a side-service started/stopped around ``App.run``."""
+        self.runtime_hooks.append(hook)
+
+    def create_driver(self) -> Any:
+        """Driver factory used by ``run``; override to serve the app remotely."""
+        import os
+
+        spec = os.environ.get("TEXTUAL_WGPU_REMOTE", "").strip()
+        if spec:
+            from .stream.remote import RemoteDriver
+
+            return RemoteDriver(self, spec)
+        from .driver import WgpuDriver
+
+        return WgpuDriver(self)
+
+    def raise_window(self) -> None:
+        """Bring the windowed driver's window to the front (best effort)."""
+        try:
+            canvas = getattr(self, "_canvas", None)
+            win = getattr(canvas, "_window", None) if canvas is not None else None
+            if win is not None:
+                import glfw
+
+                glfw.show_window(win)
+                glfw.focus_window(win)
+        except Exception:  # noqa: BLE001
+            pass
 
     @property
     def theme(self) -> Theme:
@@ -663,9 +714,10 @@ class App:
         on_play = getattr(drv, "on_audio_play", None)
         if callable(on_play):
             try:
-                from .remote.media_codec import decode_audio_file_pcm
-
-                pcm, sr, ch, _env, _dur = decode_audio_file_pcm(p, sample_rate=22050, channels=1)
+                decoder = self.audio_decoder
+                if decoder is None:
+                    raise RuntimeError("no remote audio decoder registered (set App.audio_decoder)")
+                pcm, sr, ch, _env, _dur = decoder(p, sample_rate=22050, channels=1)
                 if start_sec > 0.05:
                     skip = int(start_sec * sr * ch * 2) & ~1
                     pcm = pcm[skip:]
@@ -2214,7 +2266,7 @@ class App:
             nat = load_tw_native()
             if nat is not None:
                 try:
-                    from .remote.recorder import DrawRecorder
+                    from .drawops.recorder import DrawRecorder
 
                     gpu_r = GpuDrawOpRenderer(self._device, self._format or "bgra8unorm", native_mod=nat)
                     gpu_rec = DrawRecorder(raw_blob_mode=True, measure_fn=gpu_r.compiler.measure_text)
@@ -2907,34 +2959,27 @@ class App:
         except Exception:  # noqa: BLE001
             pass
 
-    def run(self) -> None:
-        """Windowed entry via ``WgpuDriver`` (or ``RemoteServerDriver`` if ``TEXTUAL_WGPU_REMOTE`` is set)."""
-        import os
+    def run(self, *, driver: Any = None) -> None:
+        """Windowed entry via ``create_driver()`` (default ``WgpuDriver``).
 
+        Application side-services are attached with ``register_runtime_hook``;
+        the library registers none itself.
+        """
+        started: list[RuntimeHook] = []
         try:
-            from .remote.directory import record_python_executable
-            from .remote.media_hub import ensure_resource_service
-
-            record_python_executable()
-            if "ANDROID_ROOT" not in os.environ:
-                ensure_resource_service()
-        except Exception:  # noqa: BLE001
-            pass
-
-        stop_ctl = _start_ui_ctl_server(self)
-        try:
-            remote_spec = os.environ.get("TEXTUAL_WGPU_REMOTE", "").strip()
-            if remote_spec:
-                from .remote.cli import run_app_remote
-
-                run_app_remote(self, remote_spec)
-                return
-
-            from .driver import WgpuDriver
-
-            WgpuDriver(self).run_blocking()
+            for hook in list(self.runtime_hooks):
+                try:
+                    if hook.start(self):
+                        started.append(hook)
+                except Exception:  # noqa: BLE001
+                    pass
+            (driver or self.create_driver()).run_blocking()
         finally:
-            stop_ctl()
+            for hook in reversed(started):
+                try:
+                    hook.stop(self)
+                except Exception:  # noqa: BLE001
+                    pass
 
     async def run_async(self, *, headless: bool = False, size: tuple[int, int] | None = None) -> None:
         """Asyncio-native entry — message pump + timers + workers on one loop."""

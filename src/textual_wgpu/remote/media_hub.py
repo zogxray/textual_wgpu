@@ -25,7 +25,7 @@ from .media_codec import (
     codec_flag_to_fmt,
     probe_video_encoder,
 )
-from .protocol import VID_CODEC_H264, VID_CODEC_HEVC, VID_FLAG_KEYFRAME
+from ..drawops.protocol import VID_CODEC_H264, VID_CODEC_HEVC, VID_FLAG_KEYFRAME
 
 HUB_PKT_STRUCT = struct.Struct("<QBI")  # pts_us (u64), flags (u8), len (u32)
 RESOURCE_SERVICE_PORT = 7423
