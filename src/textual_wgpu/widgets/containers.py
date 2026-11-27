@@ -31,6 +31,22 @@ class Container(Widget):
         return self._children
 
     def paint(self, draw: ImageDraw.ImageDraw) -> None:
+        # Fill background from CSS ``background`` property (resolved from theme)
+        # before painting children — like Textual's design system does.
+        bg = (self.styles or {}).get("background")
+        if bg is not None:
+            from ..css import resolve_color
+
+            t = self.theme
+            color = resolve_color(bg, t)
+            if color:
+                from ..theme import _hex_to_rgba
+
+                fill = _hex_to_rgba(color)
+                draw.rectangle(
+                    [self.rect.x, self.rect.y, self.rect.x1 - 1, self.rect.y1 - 1],
+                    fill=fill,
+                )
         super().paint(draw)
 
 

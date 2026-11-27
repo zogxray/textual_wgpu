@@ -2311,7 +2311,9 @@ class ModeApp(App):
 
         view = self._context.get_current_texture().create_view()
         if use_gpu:
-            rec.finish_frame()
+            layers, dirty, dropped, new_styles, new_blobs = rec.finish_frame()
+            if new_styles:
+                self._gpu_renderer.compiler.set_styles(new_styles)
             plane = self._collect_local_plane(root)
             self._gpu_renderer.render_frame(
                 view, w, h, self.theme.rgba("background"), rec, plane_info=plane,

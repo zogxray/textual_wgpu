@@ -15,6 +15,48 @@ def _hex_to_rgba(value: str, alpha: int = 255) -> tuple[int, int, int, int]:
     return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), alpha)
 
 
+def _resolve_color_str(raw: str, background_hex: str, alpha: int = 255) -> tuple[int, int, int, int]:
+    """Resolve a CSS color string to RGBA, handling ``auto N%`` and ``hex N%``.
+
+    Textual's ColorSystem generates values like ``"auto 60%"`` (foreground
+    at 60% luminosity against background) and ``"#D4AD72 35%"`` (hex with
+    alpha). This function resolves them to concrete RGBA tuples.
+    """
+    s = (raw or "").strip()
+    if not s:
+        return (0, 0, 0, alpha)
+
+    # "auto N%" → foreground at N% of full opacity over background
+    if s.startswith("auto"):
+        parts = s.split()
+        pct = 100.0
+        if len(parts) > 1 and parts[1].endswith("%"):
+            try:
+                pct = float(parts[1].rstrip("%"))
+            except ValueError:
+                pass
+        # "auto" = white or black for max contrast, then at pct% alpha
+        bg = _hex_to_rgba(background_hex)
+        # Determine contrast color (white for dark bg, black for light bg)
+        lum = (bg[0] * 0.299 + bg[1] * 0.587 + bg[2] * 0.114) / 255
+        fg = (255, 255, 255) if lum < 0.5 else (0, 0, 0)
+        a = max(0, min(255, int(pct / 100 * 255)))
+        return (fg[0], fg[1], fg[2], a)
+
+    # "#RRGGBB N%" → hex with alpha percentage
+    parts = s.split()
+    hex_part = parts[0]
+    pct = 100.0
+    if len(parts) > 1 and parts[1].endswith("%"):
+        try:
+            pct = float(parts[1].rstrip("%"))
+        except ValueError:
+            pass
+    rgba = _hex_to_rgba(hex_part)
+    a = max(0, min(255, int(pct / 100 * 255))) if pct < 100 else alpha
+    return (rgba[0], rgba[1], rgba[2], a)
+
+
 def _prefer_dark() -> bool:
     """Best-effort host preference (terminal / desktop). Default: dark."""
     forced = (os.environ.get("TEXTUAL_WGPU_THEME") or "").strip().lower()
@@ -83,13 +125,92 @@ class Theme:
             object.__setattr__(self, "error", "#B04A4A")
         if self.success is None:
             object.__setattr__(self, "success", "#4E9A66")
+        # Generate the full design-system palette (Textual ColorSystem parity).
+        # This produces 80+ tokens: text-muted (auto 60%), accent-darken-1,
+        # primary-lighten-2, boost, border, scrollbar, etc. — all resolved
+        # from the theme seeds. Without this, the library's chrome widgets
+        # get a static gray "muted" instead of the brand-appropriate value.
+        object.__setattr__(self, "_generated", self._generate_palette())
+
+    def _generate_palette(self) -> dict[str, str]:
+        """Generate the full design-system variable palette.
+
+        Uses Textual's ``ColorSystem.generate()`` when available (the
+        ``[parity]`` extra), producing the same 80+ tokens that Textual's
+        CSS resolver sees. Falls back to a minimal flat map otherwise.
+        """
+        try:
+            from textual.design import ColorSystem
+
+            cs = ColorSystem(
+                primary=self.primary,
+                secondary=self.secondary,
+                warning=self.warning,
+                error=self.error,
+                success=self.success,
+                accent=self.accent,
+                foreground=self.foreground,
+                background=self.background,
+                surface=self.surface,
+                panel=self.panel,
+                boost=self.boost,
+                dark=self.dark,
+                luminosity_spread=self.luminosity_spread,
+                text_alpha=self.text_alpha,
+                variables=self.variables,
+            )
+            palette = cs.generate()
+            # Apply the theme's own variable overrides on top.
+            palette.update(self.variables)
+            return palette
+        except Exception:  # noqa: BLE001 — Textual not installed
+            # Minimal fallback: just the flat theme fields.
+            out: dict[str, str] = {}
+            for attr in ("primary", "secondary", "warning", "error", "success",
+                         "accent", "foreground", "background", "surface",
+                         "panel", "boost", "muted"):
+                val = getattr(self, attr, None)
+                if val:
+                    out[attr] = val
+            out["text"] = self.foreground
+            out["text-muted"] = self.muted
+            out["border"] = self.primary
+            out.update(self.variables)
+            return out
 
     def rgba(self, key: str, alpha: int = 255) -> tuple[int, int, int, int]:
-        val = getattr(self, key, None)
-        if isinstance(val, str):
-            return _hex_to_rgba(val, alpha)
+        """Resolve a color key to RGBA.
+
+        Supports all Textual design-system tokens (``text-muted``,
+        ``accent-darken-1``, ``primary-lighten-2``, ``border``, …) via
+        the generated palette. Resolves ``auto N%`` formulas against the
+        background color.
+        """
+        # 1) Direct theme field — takes priority for fields the app set
+        #    explicitly (primary, accent, boost, panel, …).
+        #    Exception: "muted" — the flat field is auto-derived as gray,
+        #    but the generated "text-muted" (auto 60%) is the proper value
+        #    that matches Textual's design system.
+        if key != "muted":
+            val = getattr(self, key, None)
+            if isinstance(val, str) and val:
+                return _hex_to_rgba(val, alpha)
+        # 2) Generated palette — for design-system tokens not in the flat
+        #    fields (text-muted, accent-darken-1, border, scrollbar, …).
+        gen = self.__dict__.get("_generated")
+        if gen is None:
+            gen = self._generate_palette()
+            object.__setattr__(self, "_generated", gen)
+        # "muted" → prefer generated "text-muted" (auto 60%) over flat field
+        lookup = key
+        if key == "muted":
+            lookup = "text-muted"
+        raw = gen.get(lookup)
+        if raw is not None:
+            return _resolve_color_str(raw, self.background, alpha)
+        # 3) Theme variables dict
         if key in self.variables:
-            return _hex_to_rgba(self.variables[key], alpha)
+            return _resolve_color_str(self.variables[key], self.background, alpha)
         return _hex_to_rgba(self.foreground, alpha)
 
     def clear_rgba_f(self) -> tuple[float, float, float, float]:

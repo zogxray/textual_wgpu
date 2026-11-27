@@ -2128,7 +2128,9 @@ class App:
                 gpu_rec.begin_layer("overlay:toast", (0, 0, w, h))
                 self._toast.paint_at(gpu_rec, Rect(0, 0, w, h))
                 gpu_rec.end_layer()
-            gpu_rec.finish_frame()
+            layers, dirty, dropped, new_styles, new_blobs = gpu_rec.finish_frame()
+            if new_styles:
+                gpu_r.compiler.set_styles(new_styles)
             gpu_r.render_frame(view, w, h, self.theme.rgba("background"), gpu_rec)
             return
 

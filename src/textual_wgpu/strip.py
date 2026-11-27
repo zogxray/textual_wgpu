@@ -14,6 +14,59 @@ if TYPE_CHECKING:
 
 RGBA = tuple[int, int, int, int]
 
+# Braille dot positions within a 2×4 grid (columns 0-1, rows 0-3).
+# Bit layout: dots 1-8 → columns [0,0,0,1,1,1,1,1] rows [0,1,2,0,1,2,3,3]
+# (Unicode Braille Patterns, U+2800–U+28FF).
+_BRAILLE_LO = 0x2800
+_BRAILLE_HI = 0x28FF
+_BRAILLE_DOT_POS: list[tuple[int, int]] = [
+    (0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2), (0, 3), (1, 3),
+]
+
+
+def _is_braille(ch: str) -> bool:
+    if len(ch) != 1:
+        return False
+    o = ord(ch)
+    return _BRAILLE_LO <= o <= _BRAILLE_HI
+
+
+def _paint_braille(
+    draw: "ImageDraw.ImageDraw | object",
+    x: int,
+    y: int,
+    cell_w: int,
+    cell_h: int,
+    text: str,
+    fill: RGBA,
+) -> None:
+    """Render Braille dots as 2×2 filled rectangles (no font dependency).
+
+    Works identically on PIL ``ImageDraw`` and the GPU ``DrawRecorder`` —
+    both support ``rectangle(xy, fill=...)``. Each Braille cell is a 2-col
+    × 4-row grid of dots; we draw a small filled square per active bit.
+    """
+    # Dot size: ~40% of the sub-cell, min 2px so dots are visible at any size.
+    dot_w = max(2, cell_w // 2 - 1)
+    dot_h = max(2, cell_h // 4 - 1)
+    # Sub-cell grid: 2 columns × 4 rows within each braille cell.
+    sub_w = cell_w / 2.0
+    sub_h = cell_h / 4.0
+    for i, ch in enumerate(text):
+        if not _is_braille(ch):
+            continue
+        code = ord(ch) - _BRAILLE_LO
+        cx0 = x + i * cell_w
+        for bit in range(8):
+            if code & (1 << bit):
+                col, row = _BRAILLE_DOT_POS[bit]
+                dx = int(cx0 + col * sub_w + (sub_w - dot_w) / 2)
+                dy = int(y + row * sub_h + (sub_h - dot_h) / 2)
+                draw.rectangle(
+                    [dx, dy, dx + dot_w - 1, dy + dot_h - 1],
+                    fill=fill,
+                )
+
 
 @dataclass
 class Segment:
@@ -143,7 +196,7 @@ class Strip:
         font_size: int | None = None,
     ) -> int:
         """Draw on a fixed mono cell grid (bg fills + glyphs). Return cells used."""
-        from .fonts import _is_braille, mono, mono_braille
+        from .fonts import mono
 
         shown = 0
         cx = x
@@ -181,25 +234,13 @@ class Strip:
             except Exception:  # noqa: BLE001
                 text_h = max(1, size_i)
             ty = y + max(0, (cell_h - text_h) // 2)
-            # Braille (world map) is missing from many monos — FreeMono fallback.
+            # Braille: render dots as filled rectangles, not font glyphs.
+            # ab_glyph (native GPU) has no fontconfig fallback → font_mono's
+            # missing Braille renders as tofu squares. PIL does fall back
+            # but the fallback is sparse at small sizes. Rendering 2x2 dots
+            # directly works identically in both PIL and GPU paths.
             if any(_is_braille(ch) for ch in text):
-                fb = mono_braille(size_i, bold=bool(seg.bold))
-                i = 0
-                while i < n:
-                    braille = _is_braille(text[i])
-                    j = i + 1
-                    while j < n and _is_braille(text[j]) == braille:
-                        j += 1
-                    chunk = text[i:j]
-                    face = fb if braille else f
-                    if braille:
-                        for k, ch in enumerate(chunk):
-                            draw.text(
-                                (cx + (i + k) * cell_w, ty), ch, font=face, fill=fill,
-                            )
-                    else:
-                        draw.text((cx + i * cell_w, ty), chunk, font=face, fill=fill)
-                    i = j
+                _paint_braille(draw, cx, y, cell_w, cell_h, text, fill)
             else:
                 draw.text((cx, ty), text, font=f, fill=fill)
             if seg.underline:

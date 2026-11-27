@@ -47,13 +47,45 @@ _THEME_VARS: dict[str, str] = {
     "text": "foreground",
     "text-muted": "muted",
     "muted": "muted",
+    # Shade variants — resolved from the generated palette (not the flat field)
     "primary-darken-1": "primary",
     "primary-darken-2": "primary",
     "primary-darken-3": "primary",
     "primary-lighten-1": "primary",
     "primary-lighten-2": "primary",
+    "primary-lighten-3": "primary",
     "accent-darken-1": "accent",
+    "accent-darken-2": "accent",
+    "accent-darken-3": "accent",
     "accent-lighten-1": "accent",
+    "accent-lighten-2": "accent",
+    "accent-lighten-3": "accent",
+    "secondary-darken-1": "secondary",
+    "secondary-lighten-1": "secondary",
+    "background-darken-1": "background",
+    "background-lighten-1": "background",
+    "panel-darken-1": "panel",
+    "panel-lighten-1": "panel",
+    "boost-darken-1": "boost",
+    "boost-lighten-1": "boost",
+    "surface-darken-1": "surface",
+    "surface-lighten-1": "surface",
+    "foreground-muted": "muted",
+    "foreground-disabled": "muted",
+    "text-disabled": "muted",
+    "border": "primary",
+    "border-blurred": "primary",
+    "scrollbar": "primary",
+    "scrollbar-active": "primary",
+    "scrollbar-background": "background",
+    "footer-key-foreground": "accent",
+    "footer-background": "panel",
+    "footer-foreground": "foreground",
+    "block-cursor-background": "primary",
+    "block-cursor-foreground": "foreground",
+    "input-selection-background": "primary",
+    "input-cursor-background": "foreground",
+    "input-cursor-foreground": "background",
 }
 
 
@@ -421,16 +453,32 @@ def parse_size(raw: str) -> SizeValue | None:
 
 
 def resolve_color(raw: str, theme: Theme | None) -> str | None:
-    """Return #RRGGBB or None (transparent/none)."""
+    """Return #RRGGBB or None (transparent/none).
+
+    Resolves ``$variable`` references against the theme's generated palette
+    (Textual ColorSystem parity), so ``$text-muted``, ``$accent-darken-1``,
+    ``$border``, etc. all produce concrete hex colors.
+    """
     s = (raw or "").strip()
     if not s or s.lower() in ("none", "transparent"):
         return None
     if s.startswith("$"):
         key = s[1:].strip().lower()
+        # 1) Direct theme field mapping (primary → theme.primary, etc.)
         field = _THEME_VARS.get(key)
         if field and theme is not None:
-            return getattr(theme, field, None)
+            val = getattr(theme, field, None)
+            if isinstance(val, str) and val:
+                return val.split()[0]  # strip alpha suffix
+        # 2) Generated palette (text-muted, accent-darken-1, border, …)
         if theme is not None:
+            gen = theme.__dict__.get("_generated")
+            if gen is None:
+                gen = theme._generate_palette()
+                object.__setattr__(theme, "_generated", gen)
+            if key in gen:
+                return gen[key].split()[0]  # strip alpha suffix
+            # 3) Theme variables dict
             variables = getattr(theme, "variables", None) or {}
             if key in variables:
                 return str(variables[key]).split()[0]
