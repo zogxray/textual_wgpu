@@ -178,8 +178,18 @@ def mono(size: int, *, bold: bool = False, italic: bool = False) -> ImageFont.Im
 
 
 def mono_braille(size: int, *, bold: bool = False) -> ImageFont.ImageFont:
-    """Fallback mono with full Braille block (world maps)."""
+    """Fallback mono with full Braille block (world maps).
+
+    DejaVuSansMono renders Braille densely (the dots are clearly visible at
+    small sizes); FreeMono's Braille is extremely sparse — at size 12 a single
+    ⠁ glyph is ~8 ink pixels vs DejaVuSansMono's ~66 — so prefer DejaVu first.
+    """
     names = (
+        (
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"
+            if bold
+            else "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
+        ),
         (
             "/usr/share/fonts/truetype/freefont/FreeMonoBold.ttf"
             if bold
