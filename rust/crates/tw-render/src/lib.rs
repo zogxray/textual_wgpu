@@ -11,7 +11,7 @@ use gpu_ui::{
 use tw_proto::{
     decode_buf_write, decode_draw_ops, decode_frame_commit, decode_fx, decode_hello,
     decode_layer_patch, decode_plane_rect, decode_put_blob, decode_style_defs, decode_vid_nalu,
-    unpack_rgba, DrawOp, Frame, Op, StyleDef, FONT_SANS, FONT_SANS_BOLD, PLANE_KIND_3D_CLIENT,
+    unpack_rgba, DrawOp, Frame, Op, StyleDef, FONT_BRAILLE, FONT_BRAILLE_BOLD, FONT_SANS, FONT_SANS_BOLD, PLANE_KIND_3D_CLIENT,
     PLANE_KIND_NONE, RECT_FLAG_FILL, RECT_FLAG_OUTLINE,
 };
 
@@ -524,7 +524,8 @@ impl SceneState {
             size: 13,
         });
         let fg = unpack_rgba(st.fg);
-        let is_sans = st.font_id == FONT_SANS || st.font_id == FONT_SANS_BOLD;
+        let is_sans = st.font_id == FONT_SANS || st.font_id == FONT_SANS_BOLD
+            || st.font_id == FONT_BRAILLE || st.font_id == FONT_BRAILLE_BOLD;
         let font = if is_sans {
             self.font_sans.as_ref().or(self.font_mono.as_ref())
         } else {

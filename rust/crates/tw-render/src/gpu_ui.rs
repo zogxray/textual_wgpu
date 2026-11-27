@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use ab_glyph::{Font, FontVec, PxScale, ScaleFont};
 use bytemuck::{Pod, Zeroable};
 use tw_proto::{
-    unpack_rgba, DrawOp, StyleDef, FONT_SANS, FONT_SANS_BOLD, RECT_FLAG_FILL, RECT_FLAG_OUTLINE,
+    unpack_rgba, DrawOp, StyleDef, FONT_BRAILLE, FONT_BRAILLE_BOLD, FONT_SANS, FONT_SANS_BOLD, RECT_FLAG_FILL, RECT_FLAG_OUTLINE,
 };
 
 pub const ATLAS_SIZE: u32 = 2048;
@@ -323,7 +323,10 @@ where
                         font_id: 0,
                         size: 13,
                     });
-                    let is_sans = st.font_id == FONT_SANS || st.font_id == FONT_SANS_BOLD;
+                    // Braille (FONT_BRAILLE) → font_sans (DejaVuSans has full
+                    // Braille block; DejaVuSansMono does not — renders tofu).
+                    let is_sans = st.font_id == FONT_SANS || st.font_id == FONT_SANS_BOLD
+                        || st.font_id == FONT_BRAILLE || st.font_id == FONT_BRAILLE_BOLD;
                     let (font_tag, font_opt) = if is_sans {
                         (1u8, font_sans.or(font_mono))
                     } else {

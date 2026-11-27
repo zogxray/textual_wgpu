@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use ab_glyph::{Font, FontVec, PxScale, ScaleFont};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
-use tw_proto::{decode_draw_ops, DrawOp, StyleDef, FONT_SANS, FONT_SANS_BOLD};
+use tw_proto::{decode_draw_ops, DrawOp, StyleDef, FONT_BRAILLE, FONT_BRAILLE_BOLD, FONT_SANS, FONT_SANS_BOLD};
 use tw_render::gpu_ui::{compile_layers, BatchKind, GlyphAtlas, ATLAS_SIZE, QUAD_SHADER};
 use tw_render::render_mesh_rgba as rust_render_mesh_rgba;
 
@@ -88,7 +88,10 @@ impl GpuUiCompiler {
     }
 
     fn measure_text(&self, font_id: u8, size_px: u8, text: &str) -> (i32, i32) {
-        let is_sans = font_id == FONT_SANS || font_id == FONT_SANS_BOLD;
+        // Braille (FONT_BRAILLE) → font_sans (DejaVuSans has the full Braille
+        // block; DejaVuSansMono does not — it renders tofu squares).
+        let is_sans = font_id == FONT_SANS || font_id == FONT_SANS_BOLD
+            || font_id == FONT_BRAILLE || font_id == FONT_BRAILLE_BOLD;
         let font_opt = if is_sans {
             self.font_sans.as_ref().or(self.font_mono.as_ref())
         } else {
