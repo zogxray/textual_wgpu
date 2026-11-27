@@ -2163,7 +2163,15 @@ class App:
         *,
         present: bool = True,
     ) -> None:
-        """Fill the swapchain with an opaque color and optionally present it."""
+        """Fill the swapchain with an opaque color and optionally present it.
+
+        Silently skips when the wgpu surface texture isn't available yet
+        (``DrawCancelled`` — Outdated/Timeout/Lost), which happens right after
+        ``context.configure()``, during a resize, or while the window is
+        hidden. Callers outside the render loop (startup, ``on_resize``) rely
+        on this not crashing; the render loop itself already catches
+        ``DrawCancelled`` via rendercanvas.
+        """
         import wgpu
 
         assert self._device is not None and self._context is not None
@@ -2172,7 +2180,12 @@ class App:
         if len(c) == 4 and c[3] < 1.0:
             c = (c[0], c[1], c[2], 1.0)
         encoder = self._device.create_command_encoder()
-        view = self._context.get_current_texture().create_view()
+        try:
+            view = self._context.get_current_texture().create_view()
+        except Exception as exc:
+            if type(exc).__name__ == "DrawCancelled":
+                return
+            raise
         encoder.begin_render_pass(
             color_attachments=[
                 {
